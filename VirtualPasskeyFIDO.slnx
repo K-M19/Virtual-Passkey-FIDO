@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VirtualPasskeyFIDO.App/VirtualPasskeyFIDO.App.csproj" />
+    <Project Path="src/VirtualPasskeyFIDO.ImGuiApp/VirtualPasskeyFIDO.ImGuiApp.csproj" />
+    <Project Path="src/VirtualPasskeyFIDO.Core/VirtualPasskeyFIDO.Core.csproj" />
+  </Folder>
+</Solution>

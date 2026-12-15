@@ -1,0 +1,10 @@
+bin/
+obj/
+publish/
+tools/
+*.user
+.vs/
+.idea/
+*.vpkf
+settings.json
+__pycache__/

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Virtual Passkey FIDO
+Comment=Virtual Passkey FIDO2 / U2F security key over USB/IP
+Exec=vfido
+Icon=virtual-passkey-fido
+Categories=Utility;Security;
+Terminal=false

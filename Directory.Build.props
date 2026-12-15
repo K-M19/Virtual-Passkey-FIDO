@@ -1,0 +1,15 @@
+<Project>
+  <!-- Version.txt at the repository root is the single source of truth.
+       Directory.Build.props is imported during project evaluation, so the
+       properties are available before SDK targets generate assembly metadata. -->
+  <PropertyGroup>
+    <_VirtualPasskeyFIDOVersionFile>$(MSBuildThisFileDirectory)Version.txt</_VirtualPasskeyFIDOVersionFile>
+    <_VirtualPasskeyFIDOVersion Condition="Exists('$(_VirtualPasskeyFIDOVersionFile)')">$([System.IO.File]::ReadAllText('$(_VirtualPasskeyFIDOVersionFile)').Trim())</_VirtualPasskeyFIDOVersion>
+
+    <Version>$(_VirtualPasskeyFIDOVersion)</Version>
+    <PackageVersion>$(_VirtualPasskeyFIDOVersion)</PackageVersion>
+    <AssemblyVersion>$(_VirtualPasskeyFIDOVersion)</AssemblyVersion>
+    <FileVersion>$(_VirtualPasskeyFIDOVersion)</FileVersion>
+    <InformationalVersion>$(_VirtualPasskeyFIDOVersion)</InformationalVersion>
+  </PropertyGroup>
+</Project>

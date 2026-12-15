@@ -1,0 +1,596 @@
+using System.Security.Cryptography;
+using VirtualPasskeyFIDO.Cbor;
+using VirtualPasskeyFIDO.Cose;
+using VirtualPasskeyFIDO.Crypto;
+using VirtualPasskeyFIDO.CtapHid;
+using VirtualPasskeyFIDO.Identities;
+using VirtualPasskeyFIDO.Util;
+using VirtualPasskeyFIDO.WebAuthn;
+
+namespace VirtualPasskeyFIDO.Ctap;
+
+internal enum CtapStatus : byte
+{
+    Success = 0x00, InvalidCommand = 0x01, InvalidParameter = 0x02, InvalidLength = 0x03,
+    InvalidCBOR = 0x12, MissingParam = 0x14, CredentialExcluded = 0x19, UnsupportedAlgorithm = 0x26,
+    OperationDenied = 0x27, InvalidOption = 0x2C, KeepaliveCancel = 0x2D, NoCredentials = 0x2E, NotAllowed = 0x30,
+    PINInvalid = 0x31, PINBlocked = 0x32, PINAuthInvalid = 0x33, PINAuthBlocked = 0x34, NoPINSet = 0x35,
+    PINRequired = 0x36, PINPolicyViolation = 0x37, InvalidSubcommand = 0x3E, Other = 0x7F,
+}
+
+public sealed class CtapServer(ICtapClient client) : ICtapHidClient, ICtapContextHandler, IPresenceReporter
+{
+    static readonly Logger Logger = new("[CTAP] ", LogLevel.Debug);
+    static readonly Logger UnsafeLogger = new("[CTAP] ", LogLevel.Unsafe);
+
+    static readonly byte[] Aaguid = [117, 108, 90, 245, 236, 166, 1, 163, 47, 198, 211, 12, 226, 242, 1, 197];
+    const byte CmdMakeCredential = 0x01, CmdGetAssertion = 0x02, CmdGetInfo = 0x04, CmdClientPIN = 0x06, CmdGetNextAssertion = 0x08, CmdSelection = 0x0B;
+    const int PinMaxRetries = 8, PinMaxBootFailures = 3;
+    const byte FlagUP = 0x01, FlagUV = 0x04, FlagAT = 0x40, FlagED = 0x80;
+
+    sealed class HmacSecretInput { public byte[] X = [], Y = []; public byte[] SaltEnc = [], SaltAuth = []; }
+
+    sealed class AssertionSession
+    {
+        public string RpId = "";
+        public byte[] ClientDataHash = [];
+        public byte Flags;
+        public Queue<CredentialSource> Remaining = new();
+        public HmacSecretInput? HmacInput;
+    }
+
+    sealed record ApprovedAssertionRetry(
+        byte[] Fingerprint, byte[] CredentialId, bool UvSatisfied, DateTime ExpiresUtc);
+
+    static readonly TimeSpan ApprovedAssertionRetryLifetime = TimeSpan.FromSeconds(15);
+    ApprovedAssertionRetry? _approvedAssertionRetry;
+
+    readonly object _mu = new();
+    CancellationToken _ct;
+    uint _currentChannel;
+    readonly Dictionary<uint, AssertionSession> _sessions = new();
+    int _pinBootFailures;
+    bool _pinTokenIssued;
+    volatile bool _userPresenceNeeded;
+
+    public bool UserPresenceNeeded() => _userPresenceNeeded;
+    public byte[] HandleMessage(byte[] data) => HandleMessageContext(CancellationToken.None, 0, data);
+
+    public byte[] HandleMessageContext(CancellationToken ct, uint channelId, byte[] data)
+    {
+        lock (_mu)
+        {
+            _ct = ct;
+            _currentChannel = channelId;
+            try { return Dispatch(data); }
+            finally { _ct = CancellationToken.None; _currentChannel = 0; }
+        }
+    }
+
+    static byte[] Status(CtapStatus code) => [(byte)code];
+    static byte[] Ok(object response) => Bytes.Concat([0], Cbor.Cbor.Encode(response));
+
+    byte[] Dispatch(byte[] data)
+    {
+        if (data.Length == 0) return Status(CtapStatus.InvalidLength);
+        var command = data[0];
+        Logger.Printf($"CTAP COMMAND: 0x{command:x2}");
+        if (command != CmdGetNextAssertion) _sessions.Remove(_currentChannel);
+        if (command != CmdGetAssertion) _approvedAssertionRetry = null;
+        var body = data[1..];
+        try
+        {
+            return command switch
+            {
+                CmdMakeCredential => HandleMakeCredential(body),
+                CmdGetInfo => HandleGetInfo(),
+                CmdGetAssertion => HandleGetAssertion(body),
+                CmdGetNextAssertion => HandleGetNextAssertion(),
+                CmdClientPIN => HandleClientPIN(body),
+                CmdSelection => Status(CtapStatus.Success),
+                _ => Status(CtapStatus.InvalidCommand),
+            };
+        }
+        catch (Exception e) when (e is CborException or InvalidCastException)
+        {
+            Logger.Printf($"ERROR: invalid CBOR: {e.Message}");
+            return Status(CtapStatus.InvalidCBOR);
+        }
+    }
+
+    static T? Get<T>(CborMap m, object key) where T : class
+    {
+        var v = m[key];
+        if (v == null) return null;
+        return v as T ?? throw new CborException($"Unexpected CBOR type for key {key}");
+    }
+
+    static long? GetInt(CborMap m, object key)
+    {
+        var v = m[key];
+        return v switch { null => null, long l => l, _ => throw new CborException($"Unexpected CBOR type for key {key}") };
+    }
+
+    static bool? GetBool(CborMap? m, string key)
+    {
+        var v = m?[key];
+        return v switch { null => null, bool b => b, _ => throw new CborException($"Unexpected CBOR type for option {key}") };
+    }
+
+    static List<T> MapList<T>(List<object?>? list, Func<CborMap, T> f) =>
+        list?.Select(x => f(x as CborMap ?? throw new CborException("Expected map in list"))).ToList() ?? [];
+
+    static HmacSecretInput? ParseKeyAgreement(CborMap? key) => key == null ? null :
+        new HmacSecretInput { X = key.Bytes(-2) ?? [], Y = key.Bytes(-3) ?? [] };
+
+    static byte[] AttestedCredentialData(CredentialSource s) =>
+        Bytes.Concat(Aaguid, Bytes.BE16((ushort)s.ID.Length), s.ID, Cose.Cose.MarshalPublicKey(s.PrivateKey.Public()));
+
+    static byte[] MakeAuthData(string rpId, CredentialSource s, byte[]? attested, byte flags, byte[]? extensions)
+    {
+        if (attested != null) flags |= FlagAT;
+        if (extensions is { Length: > 0 }) flags |= FlagED;
+        return Bytes.Concat(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(rpId)), [flags], Bytes.BE32(s.SignatureCounter), attested ?? [], extensions ?? []);
+    }
+
+    byte[] HandleMakeCredential(byte[] data)
+    {
+        var args = Cbor.Cbor.Decode(data) as CborMap ?? throw new CborException("MakeCredential args not a map");
+        var clientDataHash = Get<byte[]>(args, 1);
+        var rpMap = Get<CborMap>(args, 2);
+        var userMap = Get<CborMap>(args, 3);
+        var paramsList = Get<List<object?>>(args, 4);
+        var excludeList = MapList(Get<List<object?>>(args, 5), PublicKeyCredentialDescriptor.FromCbor);
+        var extensions = Get<CborMap>(args, 6);
+        var options = Get<CborMap>(args, 7);
+        var pinAuth = Get<byte[]>(args, 8);
+        var pinProtocol = GetInt(args, 9) ?? 0;
+
+        var rp = rpMap == null ? null : PublicKeyCredentialRPEntity.FromCbor(rpMap);
+        var user = userMap == null ? null : PublicKeyCredentialUserEntity.FromCbor(userMap);
+        Logger.Printf($"MAKE CREDENTIAL: {rp} {user}");
+        if (clientDataHash == null || rp == null || rp.ID == "" || user == null || paramsList == null)
+            return Status(CtapStatus.MissingParam);
+        var pubKeyCredParams = MapList(paramsList, PublicKeyCredentialParams.FromCbor);
+        if (!pubKeyCredParams.Any(p => p.Algorithm == (long)COSEAlgorithmID.ES256 && p.Type == "public-key"))
+            return Status(CtapStatus.UnsupportedAlgorithm);
+        if (GetBool(options, "up") == false) return Status(CtapStatus.InvalidOption);
+        if (PinProbeResponse(pinAuth) is { } probe) return Status(probe);
+
+        var residentKey = GetBool(options, "rk") == true;
+        var wantsUV = GetBool(options, "uv") == true;
+        var p = new ClientActionRequestParams(rp.ID, rp.Name, user.Name);
+        var uvSatisfied = false;
+        if (pinAuth != null)
+        {
+            var code = VerifyPINUVAuthParam(pinProtocol, pinAuth, clientDataHash);
+            if (code != CtapStatus.Success) return Status(code);
+            uvSatisfied = true;
+        }
+        else if (wantsUV)
+        {
+            var (verified, code) = AttemptUserVerification(ClientAction.FIDOMakeCredential, p);
+            if (!verified) return Status(code ?? CtapStatus.OperationDenied);
+            uvSatisfied = true;
+        }
+        else if (client.SupportsPIN() && client.PINHash() != null)
+            return Status(CtapStatus.PINRequired);
+
+        if (excludeList.Count > 0 && client.GetAssertionSources(rp.ID, excludeList).Count > 0)
+        {
+            Logger.Printf($"MakeCredential: authenticator already registered with {rp.ID}");
+            return Status(CtapStatus.CredentialExcluded);
+        }
+
+        var approval = RequestApproval(ct => client.ApproveAccountCreation(ct, rp, user));
+        if (approval != CtapStatus.Success) return Status(approval);
+        var flags = (byte)(FlagUP | (uvSatisfied ? FlagUV : 0));
+
+        var source = client.NewCredentialSource(pubKeyCredParams, excludeList, rp, user);
+        if (source == null) return Status(CtapStatus.UnsupportedAlgorithm);
+        var extensionOutputs = new CborMap();
+        client.UpdateCredential(() =>
+        {
+            source.Discoverable = residentKey;
+            if (extensions?["hmac-secret"] is true)
+            {
+                source.CredRandom = CryptoUtil.RandomBytes(32);
+                extensionOutputs["hmac-secret"] = true;
+            }
+        });
+        if (residentKey) ReplaceOlderDiscoverableCredentials(source);
+        var extensionData = extensionOutputs.Count > 0 ? Cbor.Cbor.Encode(extensionOutputs) : null;
+        var authData = MakeAuthData(rp.ID, source, AttestedCredentialData(source), flags, extensionData);
+        var cert = client.CreateAttestationCertificate(source.PrivateKey);
+        var signature = source.PrivateKey.Sign(Bytes.Concat(authData, clientDataHash));
+        var response = new CborMap
+        {
+            [1] = "packed",
+            [2] = authData,
+            [3] = new CborMap { ["alg"] = (long)COSEAlgorithmID.ES256, ["sig"] = signature, ["x5c"] = new List<object> { cert } },
+        };
+        return Ok(response);
+    }
+
+    CtapStatus RequestApproval(Func<CancellationToken, bool> ask)
+    {
+        var ct = _ct;
+        _userPresenceNeeded = true;
+        bool approved;
+        try { approved = ask(ct); }
+        finally { _userPresenceNeeded = false; }
+        if (ct.IsCancellationRequested) return CtapStatus.KeepaliveCancel;
+        return approved ? CtapStatus.Success : CtapStatus.OperationDenied;
+    }
+
+    void ReplaceOlderDiscoverableCredentials(CredentialSource newSource)
+    {
+        if (newSource.User == null || newSource.RelyingParty == null) return;
+        foreach (var existing in client.GetAssertionSources(newSource.RelyingParty.ID, null))
+        {
+            if (ReferenceEquals(existing, newSource) || !existing.Discoverable || existing.User == null || Bytes.Equal(existing.ID, newSource.ID)) continue;
+            if (Bytes.Equal(existing.User.ID, newSource.User.ID)) client.DeleteIdentity(existing.ID);
+        }
+    }
+
+    CtapStatus? PinProbeResponse(byte[]? pinAuth)
+    {
+        if (pinAuth == null || pinAuth.Length != 0 || !client.SupportsPIN()) return null;
+        return client.PINHash() == null ? CtapStatus.NoPINSet : CtapStatus.PINInvalid;
+    }
+
+    CtapStatus VerifyPINUVAuthParam(long protocol, byte[] pinAuth, byte[] clientDataHash)
+    {
+        if (protocol != 1) return CtapStatus.InvalidParameter;
+        if (!client.SupportsPIN() || client.PINHash() == null) return CtapStatus.NoPINSet;
+        if (!_pinTokenIssued && _currentChannel != 0) return CtapStatus.PINAuthInvalid;
+        var token = client.PINToken();
+        if (token.Length == 0) return CtapStatus.PINAuthInvalid;
+        return CryptographicOperations.FixedTimeEquals(DerivePINAuth(token, clientDataHash), pinAuth) ? CtapStatus.Success : CtapStatus.PINAuthInvalid;
+    }
+
+    byte[] HandleGetInfo()
+    {
+        var options = new CborMap { ["plat"] = false, ["rk"] = client.SupportsResidentKey(), ["up"] = true };
+        if (client.SupportsPIN()) options["clientPin"] = client.PINHash() != null;
+        if (client.SupportsUserVerification()) options["uv"] = true;
+        var response = new CborMap
+        {
+            [1] = new List<object> { "U2F_V2", "FIDO_2_0", "FIDO_2_1" },
+            [2] = new List<object> { "hmac-secret" },
+            [3] = Aaguid,
+            [4] = options,
+            [5] = 4096L,
+            [6] = new List<object> { 1L },
+        };
+        return Ok(response);
+    }
+
+    byte[] HandleGetAssertion(byte[] data)
+    {
+        var args = Cbor.Cbor.Decode(data) as CborMap ?? throw new CborException("GetAssertion args not a map");
+        var rpId = Get<string>(args, 1) ?? "";
+        var clientDataHash = Get<byte[]>(args, 2);
+        var allowList = MapList(Get<List<object?>>(args, 3), PublicKeyCredentialDescriptor.FromCbor);
+        var extensions = Get<CborMap>(args, 4);
+        var options = Get<CborMap>(args, 5);
+        var pinAuth = Get<byte[]>(args, 6);
+        var pinProtocol = GetInt(args, 7) ?? 0;
+        Logger.Printf($"GET ASSERTION: rpId={rpId} allowList={allowList.Count}");
+        if (rpId == "" || clientDataHash == null) return Status(CtapStatus.MissingParam);
+        if (PinProbeResponse(pinAuth) is { } probe) return Status(probe);
+
+        var discoverable = allowList.Count == 0;
+        var sources = client.GetAssertionSources(rpId, discoverable ? null : allowList);
+        if (discoverable) sources = sources.Where(s => s.Discoverable).ToList();
+
+        var uvSatisfied = false;
+        if (pinAuth != null)
+        {
+            var code = VerifyPINUVAuthParam(pinProtocol, pinAuth, clientDataHash);
+            if (code != CtapStatus.Success) return Status(code);
+            uvSatisfied = true;
+        }
+
+        if (sources.Count == 0)
+        {
+            _approvedAssertionRetry = null;
+            return Status(CtapStatus.NoCredentials);
+        }
+
+        CredentialSource? source;
+        var multiCredentialChoice = sources.Count > 1;
+        var approvalFingerprint = CreateAssertionApprovalFingerprint(rpId, clientDataHash, options, sources);
+        Logger.Printf($"GET ASSERTION: matches={sources.Count} request={Convert.ToHexString(approvalFingerprint.AsSpan(0, 6))} channel=0x{_currentChannel:x8}");
+        var hadRetryGrant = _approvedAssertionRetry != null;
+        var approvalWasReused = TryConsumeApprovedAssertionRetry(approvalFingerprint, sources, out source, out var cachedUvSatisfied);
+        if (hadRetryGrant && !approvalWasReused)
+            Logger.Printf("GET ASSERTION: previous approval was not reused because the request context changed, expired, or its credential is no longer active.");
+        if (approvalWasReused)
+        {
+            uvSatisfied |= cachedUvSatisfied;
+            Logger.Printf($"GET ASSERTION: reused the recent approval for an identical retry (rpId={rpId}, channel=0x{_currentChannel:x8}).");
+        }
+        else if (multiCredentialChoice)
+        {
+            CtapStatus? userVerificationFailure = null;
+            source = RequestCredentialSelection(ct => client.SelectAndApproveAccountLogin(ct, rpId, sources, selected =>
+            {
+                if (!uvSatisfied && GetBool(options, "uv") == true)
+                {
+                    var selectedParams = new ClientActionRequestParams(rpId,
+                        selected.RelyingParty?.Name ?? "", selected.User?.Name ?? "");
+                    var (verified, code) = AttemptUserVerification(ClientAction.FIDOGetAssertion, selectedParams);
+                    if (!verified)
+                    {
+                        userVerificationFailure = code ?? CtapStatus.OperationDenied;
+                        return false;
+                    }
+                    uvSatisfied = true;
+                }
+                return true;
+            }));
+            if (source == null)
+                return Status(userVerificationFailure ?? (_ct.IsCancellationRequested ? CtapStatus.KeepaliveCancel : CtapStatus.OperationDenied));
+        }
+        else
+        {
+            var singleSource = sources[0];
+            source = singleSource;
+            if (!uvSatisfied && GetBool(options, "uv") == true)
+            {
+                var userParams = new ClientActionRequestParams(rpId, singleSource.RelyingParty?.Name ?? "", singleSource.User?.Name ?? "");
+                var (verified, code) = AttemptUserVerification(ClientAction.FIDOGetAssertion, userParams);
+                if (!verified) return Status(code ?? CtapStatus.OperationDenied);
+                uvSatisfied = true;
+            }
+
+            var approval = RequestApproval(ct => client.ApproveAccountLogin(ct, singleSource));
+            if (approval != CtapStatus.Success) return Status(approval);
+        }
+
+        if (source == null) return Status(CtapStatus.NoCredentials);
+
+        byte flags = 0;
+        if (GetBool(options, "up") != false) flags |= FlagUP;
+        if (uvSatisfied) flags |= FlagUV;
+
+        HmacSecretInput? hmacInput = null;
+        if (extensions?["hmac-secret"] is CborMap hs)
+        {
+            var saltEnc = hs.Bytes(2); var saltAuth = hs.Bytes(3); var ka = ParseKeyAgreement(hs.Map(1));
+            if (saltEnc != null && saltAuth != null && ka != null) { ka.SaltEnc = saltEnc; ka.SaltAuth = saltAuth; hmacInput = ka; }
+        }
+        var response = MakeAssertion(rpId, clientDataHash, source, flags, hmacInput);
+        if (response == null) return Status(CtapStatus.NoCredentials);
+
+        if (multiCredentialChoice && !approvalWasReused)
+        {
+            _approvedAssertionRetry = new ApprovedAssertionRetry(
+                approvalFingerprint,
+                source.ID.ToArray(),
+                uvSatisfied,
+                DateTime.UtcNow + ApprovedAssertionRetryLifetime);
+        }
+
+        return Ok(response);
+    }
+
+    static byte[] CreateAssertionApprovalFingerprint(
+        string rpId,
+        byte[] clientDataHash,
+        CborMap? options,
+        IReadOnlyList<CredentialSource> sources)
+    {
+        using var stream = new MemoryStream();
+        void Add(byte[] value)
+        {
+            Span<byte> length = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(length, value.Length);
+            stream.Write(length);
+            stream.Write(value);
+        }
+
+        Add(System.Text.Encoding.UTF8.GetBytes(rpId));
+        Add(clientDataHash);
+        Add([(byte)(GetBool(options, "up") == false ? 0 : 1), (byte)(GetBool(options, "uv") == true ? 1 : 0)]);
+
+        foreach (var id in sources.Select(x => x.ID).OrderBy(id => Convert.ToHexString(id), StringComparer.Ordinal))
+            Add(id);
+
+        return SHA256.HashData(stream.ToArray());
+    }
+
+    bool TryConsumeApprovedAssertionRetry(
+        byte[] fingerprint,
+        IReadOnlyList<CredentialSource> sources,
+        out CredentialSource? source,
+        out bool uvSatisfied)
+    {
+        source = null;
+        uvSatisfied = false;
+        var cached = _approvedAssertionRetry;
+        if (cached == null) return false;
+
+        _approvedAssertionRetry = null;
+        if (cached.ExpiresUtc < DateTime.UtcNow ||
+            !CryptographicOperations.FixedTimeEquals(cached.Fingerprint, fingerprint))
+            return false;
+
+        source = sources.FirstOrDefault(candidate => Bytes.Equal(candidate.ID, cached.CredentialId));
+        if (source == null) return false;
+        uvSatisfied = cached.UvSatisfied;
+        return true;
+    }
+
+    CredentialSource? RequestCredentialSelection(Func<CancellationToken, CredentialSource?> choose)
+    {
+        var ct = _ct;
+        _userPresenceNeeded = true;
+        try { return choose(ct); }
+        finally { _userPresenceNeeded = false; }
+    }
+
+    CborMap? MakeAssertion(string rpId, byte[] clientDataHash, CredentialSource source, byte flags, HmacSecretInput? hmacInput)
+    {
+        byte[]? extensionData = null;
+        if (hmacInput != null && ComputeHmacSecretOutput(source, hmacInput) is { } output)
+            extensionData = Cbor.Cbor.Encode(new CborMap { ["hmac-secret"] = output });
+
+        byte[] authData = [];
+        byte[] signature = [];
+        var used = client.UseCredentialIfActive(source, () =>
+        {
+            source.SignatureCounter++;
+            authData = MakeAuthData(rpId, source, null, flags, extensionData);
+            signature = source.PrivateKey.Sign(Bytes.Concat(authData, clientDataHash));
+        });
+        if (!used) return null;
+
+        var response = new CborMap { [1] = source.CTAPDescriptor(), [2] = authData, [3] = signature };
+        if (source.User != null) response[4] = source.User;
+        return response;
+    }
+
+    byte[]? ComputeHmacSecretOutput(CredentialSource cred, HmacSecretInput input)
+    {
+        if (cred.CredRandom is not { Length: > 0 }) return null;
+        var shared = GetPINSharedSecret(input.X, input.Y);
+        if (shared == null) return null;
+        if (!CryptographicOperations.FixedTimeEquals(DerivePINAuth(shared, input.SaltEnc), input.SaltAuth)) return null;
+        var salts = CryptoUtil.DecryptAESCBC(shared, input.SaltEnc);
+        if (salts == null || (salts.Length != 32 && salts.Length != 64)) return null;
+        var out1 = HMACSHA256.HashData(cred.CredRandom, salts[..32]);
+        if (salts.Length == 32) return CryptoUtil.EncryptAESCBC(shared, out1);
+        return CryptoUtil.EncryptAESCBC(shared, Bytes.Concat(out1, HMACSHA256.HashData(cred.CredRandom, salts[32..])));
+    }
+
+    byte[] HandleGetNextAssertion()
+    {
+        if (!_sessions.TryGetValue(_currentChannel, out var sess) || sess.Remaining.Count == 0) return Status(CtapStatus.NotAllowed);
+        var cred = sess.Remaining.Dequeue();
+        if (sess.Remaining.Count == 0) _sessions.Remove(_currentChannel);
+        var response = MakeAssertion(sess.RpId, sess.ClientDataHash, cred, sess.Flags, sess.HmacInput);
+        return response == null ? Status(CtapStatus.NoCredentials) : Ok(response);
+    }
+
+    byte[]? GetPINSharedSecret(byte[] x, byte[] y)
+    {
+        var secret = client.PINKeyAgreement().SharedSecret(x, y);
+        return secret == null ? null : SHA256.HashData(secret);
+    }
+
+    static byte[] DerivePINAuth(byte[] key, byte[] data) => HMACSHA256.HashData(key, data)[..16];
+
+    static byte[]? DecryptPIN(byte[] shared, byte[] encoding)
+    {
+        var padded = CryptoUtil.DecryptAESCBC(shared, encoding);
+        if (padded == null) return null;
+        var i = Array.IndexOf(padded, (byte)0);
+        return i < 0 ? null : padded[..i];
+    }
+
+    (bool, CtapStatus?) AttemptUserVerification(ClientAction action, ClientActionRequestParams p)
+    {
+        if (!client.SupportsUserVerification())
+            return (false, client.SupportsPIN() && client.PINHash() != null ? CtapStatus.PINRequired : null);
+        if (client.VerifyUser(action, p)) return (true, null);
+        if (client.SupportsPIN()) return (false, client.PINHash() != null ? CtapStatus.PINRequired : CtapStatus.NoPINSet);
+        return (false, CtapStatus.OperationDenied);
+    }
+
+    sealed record PinArgs(long Protocol, long SubCommand, HmacSecretInput? KeyAgreement, byte[]? PinAuth, byte[]? NewPinEnc, byte[]? PinHashEnc);
+
+    byte[] HandleClientPIN(byte[] data)
+    {
+        var m = Cbor.Cbor.Decode(data) as CborMap ?? throw new CborException("ClientPIN args not a map");
+        var args = new PinArgs(GetInt(m, 1) ?? 0, GetInt(m, 2) ?? 0, ParseKeyAgreement(Get<CborMap>(m, 3)),
+            Get<byte[]>(m, 4), Get<byte[]>(m, 5), Get<byte[]>(m, 6));
+        Logger.Printf($"CLIENT_PIN: protocol={args.Protocol} sub={args.SubCommand}");
+        if (args.Protocol != 1) return Status(CtapStatus.InvalidParameter);
+        if (args.SubCommand == 2) return HandleGetKeyAgreement();
+        if (!client.SupportsPIN()) return Status(CtapStatus.InvalidCommand);
+        return args.SubCommand switch
+        {
+            1 => Ok(new CborMap { [3] = (long)(byte)client.PINRetries() }),
+            3 => HandleSetPIN(args),
+            4 => HandleChangePIN(args),
+            5 or 9 => HandleGetPINToken(args),
+            _ => Status(CtapStatus.InvalidSubcommand),
+        };
+    }
+
+    byte[] HandleGetKeyAgreement()
+    {
+        var key = client.PINKeyAgreement();
+        var cose = new CborMap { [1] = 2L, [3] = (long)COSEAlgorithmID.ECDH_HKDF_256, [-1] = 1L, [-2] = key.X, [-3] = key.Y };
+        return Ok(new CborMap { [1] = cose });
+    }
+
+    byte[] HandleSetPIN(PinArgs a)
+    {
+        if (client.PINHash() != null) return Status(CtapStatus.PINAuthInvalid);
+        if (a.KeyAgreement == null || a.PinAuth == null || a.NewPinEnc == null) return Status(CtapStatus.MissingParam);
+        var shared = GetPINSharedSecret(a.KeyAgreement.X, a.KeyAgreement.Y);
+        if (shared == null) return Status(CtapStatus.InvalidParameter);
+        if (!CryptographicOperations.FixedTimeEquals(DerivePINAuth(shared, a.NewPinEnc), a.PinAuth)) return Status(CtapStatus.PINAuthInvalid);
+        var pin = DecryptPIN(shared, a.NewPinEnc);
+        if (pin == null || pin.Length < 4) return Status(CtapStatus.PINPolicyViolation);
+        client.SetPINHash(SHA256.HashData(pin)[..16]);
+        client.SetPINRetries(PinMaxRetries);
+        _pinBootFailures = 0;
+        client.RotatePINToken();
+        _pinTokenIssued = false;
+        return Status(CtapStatus.Success);
+    }
+
+    bool PinBootBlocked => _pinBootFailures >= PinMaxBootFailures;
+
+    byte[] PinFailureResponse()
+    {
+        client.RotatePINKeyAgreement();
+        _pinBootFailures++;
+        if (client.PINRetries() <= 0) return Status(CtapStatus.PINBlocked);
+        return Status(PinBootBlocked ? CtapStatus.PINAuthBlocked : CtapStatus.PINInvalid);
+    }
+
+    byte[] HandleChangePIN(PinArgs a)
+    {
+        if (client.PINHash() == null) return Status(CtapStatus.NoPINSet);
+        if (a.KeyAgreement == null || a.PinAuth == null || a.NewPinEnc == null || a.PinHashEnc == null) return Status(CtapStatus.MissingParam);
+        if (client.PINRetries() <= 0) return Status(CtapStatus.PINBlocked);
+        if (PinBootBlocked) return Status(CtapStatus.PINAuthBlocked);
+        var shared = GetPINSharedSecret(a.KeyAgreement.X, a.KeyAgreement.Y);
+        if (shared == null) return Status(CtapStatus.InvalidParameter);
+        if (!CryptographicOperations.FixedTimeEquals(DerivePINAuth(shared, Bytes.Concat(a.NewPinEnc, a.PinHashEnc)), a.PinAuth))
+            return Status(CtapStatus.PINAuthInvalid);
+        client.SetPINRetries(client.PINRetries() - 1);
+        var hash = CryptoUtil.DecryptAESCBC(shared, a.PinHashEnc);
+        if (hash == null || !CryptographicOperations.FixedTimeEquals(client.PINHash()!, hash)) return PinFailureResponse();
+        client.SetPINRetries(PinMaxRetries);
+        _pinBootFailures = 0;
+        var newPin = DecryptPIN(shared, a.NewPinEnc);
+        if (newPin == null || newPin.Length < 4) return Status(CtapStatus.PINPolicyViolation);
+        client.SetPINHash(SHA256.HashData(newPin)[..16]);
+        client.RotatePINToken();
+        _pinTokenIssued = false;
+        return Status(CtapStatus.Success);
+    }
+
+    byte[] HandleGetPINToken(PinArgs a)
+    {
+        if (client.PINHash() == null) return Status(CtapStatus.NoPINSet);
+        if (a.PinHashEnc == null || a.KeyAgreement == null) return Status(CtapStatus.MissingParam);
+        if (client.PINRetries() <= 0) return Status(CtapStatus.PINBlocked);
+        if (PinBootBlocked) return Status(CtapStatus.PINAuthBlocked);
+        var shared = GetPINSharedSecret(a.KeyAgreement.X, a.KeyAgreement.Y);
+        if (shared == null) return Status(CtapStatus.InvalidParameter);
+        client.SetPINRetries(client.PINRetries() - 1);
+        var hash = CryptoUtil.DecryptAESCBC(shared, a.PinHashEnc);
+        if (hash == null || !CryptographicOperations.FixedTimeEquals(hash, client.PINHash()!)) return PinFailureResponse();
+        client.SetPINRetries(PinMaxRetries);
+        _pinBootFailures = 0;
+        _pinTokenIssued = true;
+        return Ok(new CborMap { [2] = CryptoUtil.EncryptAESCBC(shared, client.PINToken()) });
+    }
+}
