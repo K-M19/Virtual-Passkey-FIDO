@@ -25,6 +25,7 @@ public sealed class Settings
     [JsonPropertyName("auto_attach")] public bool AutoAttach { get; set; } = true;
     [JsonPropertyName("auto_logout_enabled")] public bool AutoLogoutEnabled { get; set; } = true;
     [JsonPropertyName("auto_logout_minutes")] public int AutoLogoutMinutes { get; set; } = DefaultAutoLogoutMinutes;
+    [JsonPropertyName("ignored_update_version"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public string IgnoredUpdateVersion { get; set; } = "";
 
     [JsonIgnore] public string Dir { get; private set; } = "";
     [JsonIgnore] string FilePath => Path.Combine(Dir, SettingsFileName);

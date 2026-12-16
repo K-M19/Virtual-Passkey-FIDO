@@ -62,6 +62,7 @@ public sealed partial class UiApp
         DrawFolderModal();
         _browser.Draw();
         DrawMessageModal();
+        DrawUpdateModal();
     }
 
     void DrawApprovalModal()

@@ -103,6 +103,7 @@ public sealed partial class UiApp : IDisposable
 
         LoadLogo();
         StartPoller();
+        StartUpdateCheck();
         if (_settingsError != null) ShowMessage("Settings", "Your settings could not be read and were reset: " + _settingsError.Message, error: true);
     }
 

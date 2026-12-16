@@ -37,8 +37,8 @@ public sealed partial class UiApp
         var busy = _loginTask != null;
         var winW = ImGui.GetWindowWidth();
         var winH = ImGui.GetWindowHeight();
-        var w = Math.Min(600 * _scale, winW - 40 * _scale);
-        var h = Math.Min((_loginMode == 1 ? 600 : 520) * _scale, winH - 30 * _scale);
+        var w = Math.Min(620 * _scale, winW - 40 * _scale);
+        var h = Math.Min((_loginMode == 1 ? 620 : 520) * _scale, winH - 30 * _scale);
         ImGui.SetCursorPos(new Vector2((winW - w) / 2, Math.Max(12 * _scale, (winH - h) / 2)));
         ImGui.BeginChild("##logincard", new Vector2(w, h));
         ImGui.Dummy(new Vector2(0, 8 * _scale));
