@@ -6,32 +6,34 @@ Full explanations are in [`docs/DOCS.md`](docs/DOCS.md).
 
 ## Quick start
 
-<details>
-<summary>(Linux)</summary>
-1. Install the USB/IP driver: `sudo apt update && sudo apt install usbip pkexec polkitd` (Debian/Ubuntu) or `sudo dnf install usbip` (Fedora).
+<details open>
+<summary><b>Linux</b></summary>
 
-2. Download and Run [VirtualPasskeyFIDO-x86_64.AppImage](https://github.com/K-M19/Virtual-Passkey-FIDO/releases/latest).
+1. Install the USB/IP driver and polkit:
 
+   ```bash
+   sudo apt update && sudo apt install usbip pkexec polkitd
+   ```
+
+   On Fedora: `sudo dnf install usbip polkit`.
+
+2. Download and run [VirtualPasskeyFIDO-x86_64.AppImage](https://github.com/K-M19/Virtual-Passkey-FIDO/releases/latest). It already contains .NET.
 3. Create a new `.vpkf` vault, or open an existing one, and enter the password.
-
 4. Press **Attach**. When a website asks for a security key, approve the request in the pop-up.
+5. Test on the [YubiKey test page](https://demo.yubico.com/webauthn-technical/registration).
 
-5. Test On [YubiKey test page](https://demo.yubico.com/webauthn-technical/registration)
 </details>
 
 <details>
-<summary>(Windows)</summary>
-1. Install the [.NET 10 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) you can skip if you have it.
+<summary><b>Windows</b></summary>
 
-2. Install the USB/IP driver: [usbip-win2-releases](https://github.com/vadimgrn/usbip-win2/releases/latest).
-
-3. Download and Run [Virtual.Passkey.FIDO.exe](https://github.com/K-M19/Virtual-Passkey-FIDO/releases/latest).
-
+1. Install the [.NET 10 Runtime](https://dotnet.microsoft.com/en-us/download/dotnet/10.0). Skip this if you already have it.
+2. Install the USB/IP driver: [usbip-win2](https://github.com/vadimgrn/usbip-win2/releases/latest).
+3. Download and run [Virtual.Passkey.FIDO.exe](https://github.com/K-M19/Virtual-Passkey-FIDO/releases/latest).
 4. Create a new `.vpkf` vault, or open an existing one, and enter the password.
-
 5. Press **Attach**. When a website asks for a security key, approve the request in the pop-up.
+6. Test on the [YubiKey test page](https://demo.yubico.com/webauthn-technical/registration).
 
-6. Test On [YubiKey test page](https://demo.yubico.com/webauthn-technical/registration)
 </details>
 
 ## Build
