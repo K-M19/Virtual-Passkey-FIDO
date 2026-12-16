@@ -236,14 +236,14 @@ public sealed partial class UiApp
         ImGui.SameLine();
         ImGui.BeginGroup();
         ImGui.TextColored(Theme.Accent, $"Virtual Passkey FIDO - Version: {AppInfo.Version}");
-        ImGui.TextDisabled($"C# / .NET {Environment.Version.Major}  |  Dear ImGui");
+        // ImGui.TextDisabled($"C# / .NET {Environment.Version.Major}  |  Dear ImGui");
         ImGui.TextDisabled($"Copyright (C) 2026 K-M19 - FurBox-Studio");
         ImGui.EndGroup();
         ImGui.Spacing();
         if (ImGui.Button(AppInfo.Author + "  (open on GitHub)")) Os.OpenUrl(AppInfo.AuthorURL);
         ImGui.Spacing();
         ImGui.PushTextWrapPos(ImGui.GetWindowWidth() - 40 * _scale);
-        ImGui.TextDisabled("Virtual Passkey FIDO is software that emulates a physical passkey security device over USB/IP using the FIDO2/WebAuthn standards. Its storage files are protected using Argon2id, XChaCha20-Poly1305, and the KDBX 4 database format.");
+        ImGui.TextDisabled("Virtual Passkey FIDO is software that emulates a physical passkey security device over USB/IP using the FIDO2/WebAuthn standards. Its storage files are protected using Argon2id, XChaCha20-Poly1305, and the KDBX 4.1 database format.");
         ImGui.PopTextWrapPos();
     }
 

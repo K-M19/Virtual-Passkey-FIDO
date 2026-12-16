@@ -41,9 +41,15 @@ Operating system ── sees a "USB key" ──► USB/IP driver
 ## 4. Features in detail
 
 ### 4.1 Virtual security key
-- Supports creating passkeys, signing in, U2F, hmac-secret and ClientPIN.
-- Only the **ES256** algorithm (and PS256) is supported.
-- The attestation certificate is self-signed.
+- Supports creating passkeys, signing in, U2F, ClientPIN (PIN/UV protocols 1 and 2) and `authenticatorReset`.
+- **Algorithms:** ES256 (P-256) and **EdDSA (Ed25519)**. The first algorithm in the website's list that we support is used.
+- **Extensions:** `hmac-secret` (also with PIN protocol 2), `credProtect` (levels 1-3) and `credBlob` (up to 32 bytes).
+- **pinUvAuthToken with permissions** (`mc`, `ga`, `cm`), bound to a website. Built-in user verification means "the vault is unlocked".
+- **credentialManagement:** a browser or OS can list, rename and remove passkeys (Chrome/Edge: Settings → Privacy and security → Security → Manage security keys). A token that can manage passkeys always shows an Approve prompt.
+- **Reset** (from the browser's "Reset security key"): asks for approval, clears the PIN and moves every passkey to the Recycle Bin, so it can be undone.
+- Passkeys removed through credentialManagement also go to the Recycle Bin.
+- The attestation certificate is self-signed (Ed25519 passkeys use packed self attestation).
+- Not supported: `largeBlobs`, `authenticatorConfig` (`minPinLength` extension), biometric enrollment, and attestation that matches a real vendor.
 
 ### 4.2 Approval (Approve / Deny)
 - Every time a website needs a signature, a prompt asks for permission; if you do nothing, **nothing is signed**.
@@ -96,7 +102,7 @@ In **Settings → Vault and backup**, the program writes an encrypted `.vpkf` co
 A `.vpkf` file has **two layers**, both derived from your password:
 
 ```
-Password ─► Argon2id ─► XChaCha20-Poly1305 ─► [ KeePass KDBX 4 vault ]
+Password ─► Argon2id ─► XChaCha20-Poly1305 ─► [ KeePass KDBX 4.1 vault ]
                                                     └ Argon2id ─► AES-256 + HMAC
 ```
 
@@ -116,6 +122,7 @@ Password ─► Argon2id ─► XChaCha20-Poly1305 ─► [ KeePass KDBX 4 vault
 - It cannot defend against keyloggers at OS, driver or hardware level.
 - On Windows the main window is excluded from screen capture (best effort, not absolute).
 - It needs OpenGL 3.x; on Linux, copy/paste depends on the ImGui backend.
+- Ed25519 is implemented in managed code (RFC 8032) and is not constant-time, like the rest of the software-only key handling.
 
 ## 7. Source layout
 

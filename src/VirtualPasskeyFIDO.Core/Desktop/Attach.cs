@@ -64,6 +64,14 @@ public sealed partial class UsbipAttacher : IAttacher
         (Environment.GetEnvironmentVariable("PATH") ?? "").Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(d => System.IO.Path.Combine(d, name)).Where(File.Exists).Take(1);
 
+
+    static string? FindSystemTool(string name)
+    {
+        var dirs = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(System.IO.Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            .Concat(["/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin"]);
+        return dirs.Select(d => System.IO.Path.Combine(d, name)).FirstOrDefault(File.Exists);
+    }
+
     public DriverInfo Driver()
     {
         lock (_mu)
@@ -147,7 +155,8 @@ public sealed partial class UsbipAttacher : IAttacher
         {
             if (args[0] == "attach" && !Directory.Exists(VhciDir))
             {
-                var (o, c) = await Elevated("modprobe", ["vhci-hcd"], ct).ConfigureAwait(false);
+                var modprobe = FindSystemTool("modprobe") ?? throw new IOException("modprobe not found (install the 'kmod' package)");
+                var (o, c) = await Elevated(modprobe, ["vhci-hcd"], ct).ConfigureAwait(false);
                 if (c != 0) return (o, c);
             }
             return await Elevated(path, args, ct).ConfigureAwait(false);
@@ -159,9 +168,9 @@ public sealed partial class UsbipAttacher : IAttacher
     {
         if (Environment.UserName == "root" || IsRoot()) return RunPlain(path, args, ct);
         var hasDisplay = (Environment.GetEnvironmentVariable("DISPLAY") ?? "") + (Environment.GetEnvironmentVariable("WAYLAND_DISPLAY") ?? "") != "";
-        var pkexec = FindOnPath("pkexec").FirstOrDefault();
+        var pkexec = FindSystemTool("pkexec");
         if (pkexec != null && hasDisplay) return RunPlain(pkexec, [path, .. args], ct);
-        var sudo = FindOnPath("sudo").FirstOrDefault();
+        var sudo = FindSystemTool("sudo");
         if (sudo != null) return RunPlain(sudo, ["-n", path, .. args], ct);
         return RunPlain(path, args, ct);
     }

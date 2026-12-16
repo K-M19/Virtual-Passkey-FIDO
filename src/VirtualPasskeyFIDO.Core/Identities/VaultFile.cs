@@ -22,7 +22,8 @@ public static class VaultFile
         AttrUserHandle = "KPEX_PASSKEY_USER_HANDLE", AttrFlagBE = "KPEX_PASSKEY_FLAG_BE", AttrFlagBS = "KPEX_PASSKEY_FLAG_BS";
 
     public const string AttrSignCount = "VF_SIGN_COUNT", AttrCredRandom = "VF_CRED_RANDOM", AttrDiscoverable = "VF_DISCOVERABLE",
-        AttrRpName = "VF_RP_NAME", AttrDisplayName = "VF_DISPLAY_NAME", AttrAlgorithm = "VF_ALGORITHM";
+        AttrRpName = "VF_RP_NAME", AttrDisplayName = "VF_DISPLAY_NAME", AttrAlgorithm = "VF_ALGORITHM",
+        AttrCredProtect = "VF_CRED_PROTECT", AttrCredBlob = "VF_CRED_BLOB";
 
     const string DevKey = "VF_ENCRYPTION_KEY", DevCert = "VF_ATTESTATION_CERTIFICATE", DevCertKey = "VF_ATTESTATION_PRIVATE_KEY",
         DevCounter = "VF_AUTHENTICATION_COUNTER", DevPinEnabled = "VF_PIN_ENABLED", DevPinHash = "VF_PIN_HASH",
@@ -94,11 +95,14 @@ public static class VaultFile
         return Convert.FromBase64String(s);
     }
 
+    static readonly byte[] Ed25519Pkcs8Prefix = [0x30, 0x2E, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20];
+
     public static string ToB64Url(byte[] data) => Convert.ToBase64String(data).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     public static string PrivateKeyToPem(SupportedCOSEPrivateKey key)
     {
-        var der = key.ECDSA != null ? key.ECDSA.ExportPkcs8PrivateKey() : key.RSA!.ExportPkcs8PrivateKey();
+        byte[] der = key.Ed25519Seed != null ? [.. Ed25519Pkcs8Prefix, .. key.Ed25519Seed]
+            : key.ECDSA != null ? key.ECDSA.ExportPkcs8PrivateKey() : key.RSA!.ExportPkcs8PrivateKey();
         return PemEncoding.WriteString("PRIVATE KEY", der);
     }
 
@@ -108,6 +112,12 @@ public static class VaultFile
         if (!text.StartsWith("-----BEGIN PRIVATE KEY-----", StringComparison.Ordinal)) throw new InvalidDataException("the private key is not a PKCS#8 PEM");
         var fields = PemEncoding.Find(text);
         var der = Convert.FromBase64String(text[fields.Base64Data]);
+        if (algorithm == ((long)COSEAlgorithmID.Ed25519).ToString())
+        {
+            if (der.Length != Ed25519Pkcs8Prefix.Length + Crypto.Ed25519.SeedLength || !der.AsSpan(0, Ed25519Pkcs8Prefix.Length).SequenceEqual(Ed25519Pkcs8Prefix))
+                throw new InvalidDataException("the Ed25519 private key is not a valid PKCS#8 PEM");
+            return new SupportedCOSEPrivateKey { Ed25519Seed = der[Ed25519Pkcs8Prefix.Length..] };
+        }
         if (algorithm != ((long)COSEAlgorithmID.PS256).ToString())
         {
             try
@@ -140,6 +150,8 @@ public static class VaultFile
             SignatureCounter = int.TryParse(entry.Get(AttrSignCount), out var n) ? n : 0,
             CredRandom = entry.Has(AttrCredRandom) ? Convert.FromBase64String(entry.Get(AttrCredRandom)!) : null,
             Discoverable = entry.Get(AttrDiscoverable) != "0",
+            CredProtect = int.TryParse(entry.Get(AttrCredProtect), out var cp) && cp is >= 1 and <= 3 ? cp : 0,
+            CredBlob = entry.Has(AttrCredBlob) && entry.Get(AttrCredBlob) is { Length: > 0 } cb ? Convert.FromBase64String(cb) : null,
             EntryId = entry.Uuid,
         };
     }
@@ -219,7 +231,7 @@ public static class VaultFile
                 entry.Set(AttrFlagBS, "1");
                 entry.Set(AttrRpName, rpName);
                 entry.Set(AttrDisplayName, cred.User?.DisplayName ?? "");
-                entry.Set(AttrAlgorithm, (cred.PrivateKey.RSA != null ? (long)COSEAlgorithmID.PS256 : (long)COSEAlgorithmID.ES256).ToString());
+                entry.Set(AttrAlgorithm, cred.PrivateKey.Algorithm.ToString());
                 doc.RootGroup.AddEntry(entry);
             }
             void Put(string key, string value, bool protect = false) { if (entry!.Get(key) != value || entry.IsProtected(key) != protect) entry.Set(key, value, protect); }
@@ -227,6 +239,16 @@ public static class VaultFile
             Put(AttrDiscoverable, cred.Discoverable ? "1" : "0");
             if (cred.CredRandom is { Length: > 0 }) Put(AttrCredRandom, Convert.ToBase64String(cred.CredRandom), true);
             else entry!.Remove(AttrCredRandom);
+            if (cred.CredProtect is >= 1 and <= 3) Put(AttrCredProtect, cred.CredProtect.ToString());
+            else entry!.Remove(AttrCredProtect);
+            if (cred.CredBlob is { Length: > 0 }) Put(AttrCredBlob, Convert.ToBase64String(cred.CredBlob), true);
+            else entry!.Remove(AttrCredBlob);
+            if (!isNew)
+            {
+                var name = cred.User?.Name is { Length: > 0 } un2 ? un2 : cred.User?.DisplayName ?? "";
+                if (entry!.Get(AttrUsername) != name) { entry.Set(AttrUsername, name); if (entry.UserName != name) entry.UserName = name; }
+                Put(AttrDisplayName, cred.User?.DisplayName ?? "");
+            }
         }
     }
 

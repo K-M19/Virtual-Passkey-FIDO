@@ -76,6 +76,7 @@ public sealed class ApprovalRequest
                 ClientAction.FIDOGetAssertion => Site != "" ? $"Sign in to {Site}" : "Sign in",
                 ClientAction.U2FRegister => "Register this security key (U2F)",
                 ClientAction.U2FAuthenticate => "Use this security key (U2F)",
+                ClientAction.ManageAuthenticator => "Manage this security key",
                 _ => "Allow this request",
             };
         }
@@ -99,6 +100,7 @@ public sealed class ApprovalRequest
         get
         {
             var lines = new List<string>();
+            if (Params.Message != "") lines.Add(Params.Message);
             if (Params.CredentialTitle != "") lines.Add("Passkey: " + Params.CredentialTitle);
             if (Params.UserName != "") lines.Add("Account: " + Params.UserName);
             if (Params.RelyingParty != "" && Params.RelyingParty != Params.RelyingPartyID)

@@ -53,7 +53,7 @@ public sealed partial class UiApp
         ImGui.EndGroup();
         ImGui.Spacing();
         ImGui.PushTextWrapPos(ImGui.GetCursorPosX() + inner);
-        ImGui.TextDisabled("Your passkeys live in a password-protected .vpkf file (Argon2id + XChaCha20-Poly1305 + KDBX 4).");
+        ImGui.TextDisabled("Your passkeys live in a password-protected .vpkf file (Argon2id + XChaCha20-Poly1305 + KDBX 4.1).");
         ImGui.PopTextWrapPos();
         ImGui.Spacing();
 

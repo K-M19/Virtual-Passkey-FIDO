@@ -57,6 +57,36 @@ public static class KdbxText
         c is >= '\uE000' and <= '\uFFFD';
 }
 
+
+internal static class KdbxXml
+{
+  
+    public static void SetBeforeTimes(XElement parent, string name, string value)
+    {
+        var el = parent.Element(name);
+        if (el != null) { el.Value = value; return; }
+        el = new XElement(name, value);
+        var times = parent.Element("Times");
+        if (times != null) times.AddBeforeSelf(el); else parent.Add(el);
+    }
+
+    public static void SetTime(XElement times, string name)
+    {
+        var el = times.Element(name);
+        if (el == null) { el = new XElement(name, ""); times.Add(el); }
+        el.Value = KdbxTime.Now();
+    }
+
+    public static void NoteMove(XElement node, XElement? oldParent, XElement newParent)
+    {
+        if (oldParent is not { Name.LocalName: "Group" }) return;
+        var oldId = oldParent.Element("UUID")?.Value;
+        if (string.IsNullOrEmpty(oldId) || oldId == newParent.Element("UUID")?.Value) return;
+        SetBeforeTimes(node, "PreviousParentGroup", oldId);
+        if (node.Element("Times") is { } t) SetTime(t, "LocationChanged");
+    }
+}
+
 public sealed class KdbxBinary(byte flags, byte[] data)
 {
     public byte Flags { get; } = flags;
@@ -147,6 +177,24 @@ public sealed class KdbxDocument
         return ms.ToArray();
     }
 
+
+    internal void UpgradeTo41()
+    {
+        foreach (var entry in Xml.Descendants("Entry").Where(e => e.Parent is { Name.LocalName: "Group" }))
+        {
+            if (entry.Element("QualityCheck") != null) continue;
+            var password = entry.Elements("String").FirstOrDefault(s => s.Element("Key")?.Value == "Password")?.Element("Value")?.Value;
+            if (string.IsNullOrEmpty(password)) KdbxXml.SetBeforeTimes(entry, "QualityCheck", "False");
+        }
+    }
+
+    void RecordDeleted(Guid id)
+    {
+        var list = RootElement.Element("DeletedObjects");
+        if (list == null) { list = new XElement("DeletedObjects"); RootElement.Add(list); }
+        list.Add(new XElement("DeletedObject", new XElement("UUID", KdbxIds.ToXml(id)), new XElement("DeletionTime", KdbxTime.Now())));
+    }
+
     XElement RootElement => Xml.Root!.Element("Root")!;
     XElement MetaElement => Xml.Root!.Element("Meta")!;
     public KdbGroup RootGroup => new(RootElement.Element("Group")!);
@@ -198,11 +246,14 @@ public sealed class KdbxDocument
 
     public byte[]? GetCustomIcon(Guid id) => CustomIcons().Where(i => i.Id == id).Select(i => i.Png).FirstOrDefault();
 
-    public Guid AddCustomIcon(byte[] png)
+    public Guid AddCustomIcon(byte[] png, string? name = null)
     {
         foreach (var (id, existing) in CustomIcons()) if (existing.AsSpan().SequenceEqual(png)) return id;
         var newId = Guid.NewGuid();
-        IconsElement.Add(new XElement("Icon", new XElement("UUID", KdbxIds.ToXml(newId)), new XElement("Data", Convert.ToBase64String(png))));
+        var icon = new XElement("Icon", new XElement("UUID", KdbxIds.ToXml(newId)), new XElement("Data", Convert.ToBase64String(png)));
+        if (!string.IsNullOrEmpty(name)) icon.Add(new XElement("Name", KdbxText.NormalizeXml10(name)));  
+        icon.Add(new XElement("LastModificationTime", KdbxTime.Now()));                                  
+        IconsElement.Add(icon);
         return newId;
     }
 
@@ -212,7 +263,12 @@ public sealed class KdbxDocument
         foreach (var el in Xml.Descendants("CustomIconUUID"))
             if (KdbxIds.TryFromXml(el.Value, out var id)) used.Add(id);
         foreach (var icon in IconsElement.Elements("Icon").ToList())
-            if (!KdbxIds.TryFromXml(icon.Element("UUID")?.Value, out var id) || !used.Contains(id)) icon.Remove();
+        {
+            var hasId = KdbxIds.TryFromXml(icon.Element("UUID")?.Value, out var id);
+            if (hasId && used.Contains(id)) continue;
+            icon.Remove();
+            if (hasId) RecordDeleted(id);
+        }
     }
 }
 
@@ -270,6 +326,20 @@ public sealed class KdbGroup
     public string Notes { get => El.Element("Notes")?.Value ?? ""; set { Child("Notes", after: "Name").Value = value; Touch(); } }
     public int IconId { get => int.TryParse(El.Element("IconID")?.Value, out var i) ? i : 0; set => Child("IconID", after: "Notes").Value = value.ToString(); }
 
+    public List<string> Tags
+    {
+        get => (El.Element("Tags")?.Value ?? "").Split([';', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct().ToList();
+        set
+        {
+            var joined = string.Join(";", value.Select(t => t.Trim()).Where(t => t.Length > 0).Distinct());
+            if (joined.Length == 0) El.Element("Tags")?.Remove(); else Child("Tags", after: "Notes").Value = joined;
+            Touch();
+        }
+    }
+
+   
+    public Guid? PreviousParentGroup => KdbxIds.TryFromXml(El.Element("PreviousParentGroup")?.Value, out var id) ? id : null;
+
     public Guid? CustomIconUuid
     {
         get => KdbxIds.TryFromXml(El.Element("CustomIconUUID")?.Value, out var id) ? id : null;
@@ -321,12 +391,14 @@ public sealed class KdbGroup
 
     public KdbEntry AddEntry(KdbEntry entry)
     {
-        if (entry.El.Parent != null) entry.El.Remove();
+        var oldParent = entry.El.Parent;
+        if (oldParent != null) entry.El.Remove();
         var lastEntry = El.Elements("Entry").LastOrDefault();
         var firstGroup = El.Elements("Group").FirstOrDefault();
         if (lastEntry != null) lastEntry.AddAfterSelf(entry.El);
         else if (firstGroup != null) firstGroup.AddBeforeSelf(entry.El);
         else El.Add(entry.El);
+        KdbxXml.NoteMove(entry.El, oldParent, El);
         return entry;
     }
 
@@ -341,12 +413,14 @@ public sealed class KdbGroup
 
     public void MoveTo(KdbGroup newParent)
     {
-        if (El.Parent != null) El.Remove();
+        var oldParent = El.Parent;
+        if (oldParent != null) El.Remove();
         var lastGroup = newParent.El.Elements("Group").LastOrDefault();
         var lastEntry = newParent.El.Elements("Entry").LastOrDefault();
         if (lastGroup != null) lastGroup.AddAfterSelf(El);
         else if (lastEntry != null) lastEntry.AddAfterSelf(El);
         else newParent.El.Add(El);
+        KdbxXml.NoteMove(El, oldParent, newParent.El);
     }
 }
 
@@ -360,7 +434,9 @@ public sealed class KdbEntry
         var now = KdbxTime.Now();
         var el = new XElement("Entry",
             new XElement("UUID", KdbxIds.ToXml(Guid.NewGuid())), new XElement("IconID", 0), new XElement("ForegroundColor", ""),
-            new XElement("BackgroundColor", ""), new XElement("OverrideURL", ""), new XElement("Tags", ""), KdbxDocument.Times(now));
+            new XElement("BackgroundColor", ""), new XElement("OverrideURL", ""), new XElement("Tags", ""),
+            new XElement("QualityCheck", "False"), 
+            KdbxDocument.Times(now));
         var entry = new KdbEntry(el);
         entry.Set("Title", title);
         entry.Set("UserName", "");
@@ -369,6 +445,16 @@ public sealed class KdbEntry
         entry.Set("Notes", "");
         return entry;
     }
+
+   
+    public bool QualityCheck
+    {
+        get => !string.Equals(El.Element("QualityCheck")?.Value, "False", StringComparison.OrdinalIgnoreCase);
+        set => KdbxXml.SetBeforeTimes(El, "QualityCheck", value ? "True" : "False");
+    }
+
+   
+    public Guid? PreviousParentGroup => KdbxIds.TryFromXml(El.Element("PreviousParentGroup")?.Value, out var id) ? id : null;
 
     public Guid Uuid
     {

@@ -8,7 +8,7 @@ namespace VirtualPasskeyFIDO.Ctap;
 public enum ClientAction : byte { U2FRegister = 0, U2FAuthenticate = 1, FIDOMakeCredential = 2, FIDOGetAssertion = 3, ManageAuthenticator = 4 }
 
 public sealed record ClientActionRequestParams(
-    string RelyingPartyID = "", string RelyingParty = "", string UserName = "", string CredentialTitle = "");
+    string RelyingPartyID = "", string RelyingParty = "", string UserName = "", string CredentialTitle = "", string Message = "");
 
 public sealed record CredentialSelectionOption(string Title, string UserName, string DisplayName);
 
@@ -41,4 +41,10 @@ public interface ICtapClient
     void UpdateCredential(Action update);
     bool UseCredentialIfActive(CredentialSource source, Action use);
     bool DeleteIdentity(byte[] id);
+
+    List<CredentialSource> ListActiveCredentials();
+   
+    bool RemoveCredential(byte[] id);
+    bool ApproveManagement(CancellationToken ct, string message);
+    void ResetAuthenticator();
 }

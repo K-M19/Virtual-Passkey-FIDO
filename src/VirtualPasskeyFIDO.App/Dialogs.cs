@@ -220,7 +220,7 @@ public sealed class VaultDialog : Window
         {
             Padding = new Thickness(20),
             Child = Ui.Column(10,
-                Ui.Text("Your passkeys live in a password-protected .vpkf file (Argon2id + XChaCha20-Poly1305 + KDBX 4).", color: Ui.Muted),
+                Ui.Text("Your passkeys live in a password-protected .vpkf file (Argon2id + XChaCha20-Poly1305 + KDBX 4.1).", color: Ui.Muted),
                 _openRadio, _createRadio,
                 _openPanel, _createPanel,
                 _password,

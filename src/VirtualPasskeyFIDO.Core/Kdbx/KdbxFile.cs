@@ -19,6 +19,9 @@ public static class KdbxFile
     const int MaxHeaderField = 1 << 20;
     const uint Sig1 = 0x9AA2D903, Sig2 = 0xB54BFB67;
 
+  
+    public const ushort VersionMajor = 4, VersionMinor = 1;
+
     static readonly byte[] UuidAES256 = Convert.FromHexString("31c1f2e6bf714350be5805216afc5aff");
     static readonly byte[] UuidChaCha20 = Convert.FromHexString("d6038a2b8b6f4cb5a524339a31dbb59a");
     static readonly byte[] UuidArgon2d = Convert.FromHexString("ef636ddf8c29444b91f7a9a403e30a0c");
@@ -198,7 +201,7 @@ public static class KdbxFile
 
         var header = new MemoryStream();
         header.Write(Util.Bytes.LE32(Sig1)); header.Write(Util.Bytes.LE32(Sig2));
-        header.Write(Util.Bytes.LE16(0)); header.Write(Util.Bytes.LE16(4));
+        header.Write(Util.Bytes.LE16(VersionMinor)); header.Write(Util.Bytes.LE16(VersionMajor));
         WriteField(header, 2, UuidAES256);
         WriteField(header, 3, [1, 0, 0, 0]);
         WriteField(header, 4, masterSeed);
@@ -245,9 +248,9 @@ public static class KdbxFile
 
     public static KdbxDocument Decrypt(string password, byte[] data)
     {
-        if (!IsKDBX(data) || data.Length < 12) throw new InvalidDataException("not a KDBX 4 file");
+        if (!IsKDBX(data) || data.Length < 12) throw new InvalidDataException("not a KDBX 4.x file");
         var major = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(10));
-        if (major != 4) throw new InvalidDataException($"unsupported KDBX version {major} (only KDBX 4 is supported)");
+        if (major != VersionMajor) throw new InvalidDataException($"unsupported KDBX version {major} (only KDBX 4.x is supported)");
 
         byte[] cipherId = [], masterSeed = [], iv = [];
         uint compression = 0;
@@ -358,6 +361,8 @@ public static class KdbxFile
             }
         }
         if (streamId != 3) throw new InvalidDataException("unsupported inner stream (only ChaCha20 is supported)");
-        return KdbxDocument.Parse(plain[ip..], NewStream(streamKey), binaries);
+        var doc = KdbxDocument.Parse(plain[ip..], NewStream(streamKey), binaries);
+        doc.UpgradeTo41();
+        return doc;
     }
 }

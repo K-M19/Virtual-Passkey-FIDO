@@ -167,7 +167,7 @@ public sealed class MainWindow : Window
             Ui.Row(new Image { Source = Icons.Logo, Width = 56, Height = 56 }, Ui.Text("Virtual Passkey FIDO", 24, bold: true)),
             Ui.Text($"Version {AppInfo.Version}", color: Ui.Muted),
             author,
-            Ui.Text("A Virtual Passkey FIDO2 / U2F security key over USB/IP. Passkeys are stored in an encrypted .vpkf vault (Argon2id + XChaCha20-Poly1305 around a KDBX 4 database).", color: Ui.Muted));
+            Ui.Text("A Virtual Passkey FIDO2 / U2F security key over USB/IP. Passkeys are stored in an encrypted .vpkf vault (Argon2id + XChaCha20-Poly1305 around a KDBX 4.1 database).", color: Ui.Muted));
     }
 
     Control LogTab()

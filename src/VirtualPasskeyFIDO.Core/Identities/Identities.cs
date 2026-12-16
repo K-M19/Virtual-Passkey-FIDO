@@ -18,6 +18,10 @@ public sealed class CredentialSource
     public int SignatureCounter { get; set; }
     public byte[]? CredRandom { get; set; }
     public bool Discoverable { get; set; }
+
+    public int CredProtect { get; set; }
+
+    public byte[]? CredBlob { get; set; }
     public Guid EntryId { get; set; } = Guid.NewGuid();
 
     public PublicKeyCredentialDescriptor CTAPDescriptor() => new() { Type = "public-key", ID = ID, Transports = [] };
@@ -27,13 +31,17 @@ public sealed class IdentityVault
 {
     public List<CredentialSource> CredentialSources { get; } = new();
 
-    public CredentialSource NewIdentity(PublicKeyCredentialRPEntity? rp, PublicKeyCredentialUserEntity? user)
+    public static SupportedCOSEPrivateKey GeneratePrivateKey(long algorithm) => algorithm == (long)COSEAlgorithmID.Ed25519
+        ? new SupportedCOSEPrivateKey { Ed25519Seed = Crypto.Ed25519.GenerateSeed() }
+        : new SupportedCOSEPrivateKey { ECDSA = CryptoUtil.GenerateECDSAKey() };
+
+    public CredentialSource NewIdentity(PublicKeyCredentialRPEntity? rp, PublicKeyCredentialUserEntity? user, long algorithm = (long)COSEAlgorithmID.ES256)
     {
         var source = new CredentialSource
         {
             Type = "public-key",
             ID = CryptoUtil.RandomBytes(16),
-            PrivateKey = new SupportedCOSEPrivateKey { ECDSA = CryptoUtil.GenerateECDSAKey() },
+            PrivateKey = GeneratePrivateKey(algorithm),
             RelyingParty = rp?.Clone(),
             User = user?.Clone(),
             Discoverable = true,
@@ -73,6 +81,7 @@ public sealed class IdentityVault
         Type = s.Type, ID = s.ID, PrivateKey = Cose.Cose.MarshalPrivateKey(s.PrivateKey),
         RelyingParty = s.RelyingParty ?? new(), User = s.User ?? new(),
         SignatureCounter = s.SignatureCounter, CredRandom = s.CredRandom, NotDiscoverable = !s.Discoverable,
+        CredProtect = s.CredProtect, CredBlob = s.CredBlob,
     }).ToList();
 
     public void Import(IEnumerable<SavedCredentialSource> sources)
@@ -90,6 +99,7 @@ public sealed class IdentityVault
             {
                 Type = s.Type, ID = s.ID, PrivateKey = key, RelyingParty = s.RelyingParty.Clone(), User = s.User.Clone(),
                 SignatureCounter = s.SignatureCounter, CredRandom = s.CredRandom, Discoverable = !s.NotDiscoverable,
+                CredProtect = s.CredProtect, CredBlob = s.CredBlob,
             });
         }
     }
@@ -105,6 +115,8 @@ public sealed class SavedCredentialSource
     [JsonPropertyName("signature_counter")] public int SignatureCounter { get; set; }
     [JsonPropertyName("cred_random"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? CredRandom { get; set; }
     [JsonPropertyName("not_discoverable"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool NotDiscoverable { get; set; }
+    [JsonPropertyName("cred_protect"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public int CredProtect { get; set; }
+    [JsonPropertyName("cred_blob"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public byte[]? CredBlob { get; set; }
 }
 
 public sealed class FIDODeviceConfig

@@ -68,18 +68,41 @@ public sealed class DefaultFidoClient : ICtapClient, IU2fClient
 
     public bool SupportsResidentKey() => true;
 
+    public static bool IsSupportedAlgorithm(long algorithm) => algorithm is (long)COSEAlgorithmID.ES256 or (long)COSEAlgorithmID.Ed25519;
+
+    public List<CredentialSource> ListActiveCredentials()
+    {
+        lock (_mu) return _vault.CredentialSources.Where(c => c.Discoverable && IsCredentialActiveLocked(c)).ToList();
+    }
+
+    public bool RemoveCredential(byte[] id) => MoveIdentityToRecycleBin(id);
+
+    public bool ApproveManagement(CancellationToken ct, string message) =>
+        _approver.ApproveClientAction(ct, ClientAction.ManageAuthenticator, new(Message: message));
+
+    public void ResetAuthenticator()
+    {
+        lock (_mu)
+        {
+            foreach (var id in _vault.CredentialSources.Where(IsCredentialActiveLocked).Select(c => c.ID.ToArray()).ToList())
+                MoveIdentityToRecycleBin(id);
+            ClearPIN();
+        }
+    }
+
     public CredentialSource? NewCredentialSource(List<PublicKeyCredentialParams> pubKeyCredParams, List<PublicKeyCredentialDescriptor>? excludeList,
         PublicKeyCredentialRPEntity rp, PublicKeyCredentialUserEntity user)
     {
-        if (!pubKeyCredParams.Any(p => p.Algorithm == (long)COSEAlgorithmID.ES256 && p.Type == "public-key")) return null;
+        var algorithm = pubKeyCredParams.Where(p => p.Type == "public-key").Select(p => p.Algorithm).FirstOrDefault(IsSupportedAlgorithm, long.MinValue);
+        if (algorithm == long.MinValue) return null;
         if (rp.ID == ".dummy")
             return new CredentialSource
             {
-                ID = CryptoUtil.RandomBytes(16), PrivateKey = new() { ECDSA = CryptoUtil.GenerateECDSAKey() }, RelyingParty = rp, User = user,
+                ID = CryptoUtil.RandomBytes(16), PrivateKey = IdentityVault.GeneratePrivateKey(algorithm), RelyingParty = rp, User = user,
             };
         lock (_mu)
         {
-            var source = _vault.NewIdentity(rp, user);
+            var source = _vault.NewIdentity(rp, user, algorithm);
             SaveDataLocked();
             return source;
         }
@@ -516,6 +539,12 @@ public sealed class DefaultFidoClient : ICtapClient, IU2fClient
                 x = Convert.ToHexStringLower(p.Q.X!); y = Convert.ToHexStringLower(p.Q.Y!);
                 curve = "P-256 (secp256r1)"; algorithm = "ES256 (ECDSA with SHA-256), COSE -7";
                 pem = PemEncoding.WriteString("PUBLIC KEY", publicKey.ECDSA.ExportSubjectPublicKeyInfo());
+            }
+            else if (publicKey.Ed25519 != null)
+            {
+                x = Convert.ToHexStringLower(publicKey.Ed25519);
+                curve = "Ed25519"; algorithm = "EdDSA (Ed25519), COSE -8";
+                pem = PemEncoding.WriteString("PUBLIC KEY", [0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00, .. publicKey.Ed25519]);
             }
             else
             {

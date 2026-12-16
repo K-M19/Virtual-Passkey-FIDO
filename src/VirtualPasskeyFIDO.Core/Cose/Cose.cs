@@ -16,9 +16,14 @@ public sealed class SupportedCOSEPrivateKey
 {
     public ECDsa? ECDSA { get; init; }
     public RSA? RSA { get; init; }
+   
+    public byte[]? Ed25519Seed { get; init; }
+
+    public long Algorithm => Ed25519Seed != null ? (long)COSEAlgorithmID.Ed25519 : RSA != null ? (long)COSEAlgorithmID.PS256 : (long)COSEAlgorithmID.ES256;
 
     public SupportedCOSEPublicKey Public()
     {
+        if (Ed25519Seed != null) return new() { Ed25519 = Crypto.Ed25519.PublicKey(Ed25519Seed) };
         if (ECDSA != null) { var k = ECDsa.Create(ECDSA.ExportParameters(false)); return new() { ECDSA = k }; }
         if (RSA != null) { var k = System.Security.Cryptography.RSA.Create(RSA.ExportParameters(false)); return new() { RSA = k }; }
         throw new InvalidOperationException("No key provided in private key struct!");
@@ -26,6 +31,7 @@ public sealed class SupportedCOSEPrivateKey
 
     public byte[] Sign(byte[] data)
     {
+        if (Ed25519Seed != null) return Crypto.Ed25519.Sign(Ed25519Seed, data);
         if (ECDSA != null) return CryptoUtil.SignECDSA(ECDSA, data);
         if (RSA != null) return CryptoUtil.SignRSA(RSA, data);
         throw new InvalidOperationException("No supported private key data!");
@@ -40,8 +46,11 @@ public sealed class SupportedCOSEPublicKey
     public ECDsa? ECDSA { get; init; }
     public RSA? RSA { get; init; }
 
+    public byte[]? Ed25519 { get; init; }
+
     public bool Verify(byte[] data, byte[] signature)
     {
+        if (Ed25519 != null) return Crypto.Ed25519.Verify(Ed25519, data, signature);
         if (ECDSA != null) return CryptoUtil.VerifyECDSA(ECDSA, data, signature);
         if (RSA != null) return CryptoUtil.VerifyRSA(RSA, data, signature);
         throw new InvalidOperationException("No supported public key data!");
@@ -74,6 +83,32 @@ public static class Cose
         var key = ECDsa.Create();
         key.ImportParameters(p);
         return key;
+    }
+
+    static byte[] EncodeEd25519(byte[] publicKey, byte[]? seed)
+    {
+        var m = new CborMap
+        {
+            [1] = (long)CoseConst.KeyTypeOKP, [3] = (long)COSEAlgorithmID.Ed25519, [-1] = (long)CoseConst.CurveEd25519, [-2] = publicKey,
+        };
+        if (seed != null) m[-4] = seed;
+        return Cbor.Cbor.Encode(m);
+    }
+
+    static byte[] DecodeEd25519Public(CborMap m)
+    {
+        if (m.Long(-1) != CoseConst.CurveEd25519) throw new CryptographicException("Curve is not Ed25519");
+        var x = m.Bytes(-2) ?? [];
+        if (x.Length != Crypto.Ed25519.PublicKeyLength) throw new CryptographicException("Ed25519 public key must be 32 bytes");
+        return x;
+    }
+
+    static byte[] DecodeEd25519Seed(CborMap m)
+    {
+        DecodeEd25519Public(m);
+        var d = m.Bytes(-4) ?? [];
+        if (d.Length != Crypto.Ed25519.SeedLength) throw new CryptographicException("Ed25519 seed must be 32 bytes");
+        return d;
     }
 
     static byte[] EncodeRsa(RSA key, bool includePrivate)
@@ -112,6 +147,7 @@ public static class Cose
 
     public static byte[] MarshalPublicKey(SupportedCOSEPublicKey key)
     {
+        if (key.Ed25519 != null) return EncodeEd25519(key.Ed25519, null);
         if (key.ECDSA != null) return EncodeEcdsa(key.ECDSA, false);
         if (key.RSA != null) return EncodeRsa(key.RSA, false);
         throw new InvalidOperationException("No key provided in public key struct!");
@@ -119,6 +155,7 @@ public static class Cose
 
     public static byte[] MarshalPrivateKey(SupportedCOSEPrivateKey key)
     {
+        if (key.Ed25519Seed != null) return EncodeEd25519(Crypto.Ed25519.PublicKey(key.Ed25519Seed), key.Ed25519Seed);
         if (key.ECDSA != null) return EncodeEcdsa(key.ECDSA, true);
         if (key.RSA != null) return EncodeRsa(key.RSA, true);
         throw new InvalidOperationException("No key provided in private key struct!");
@@ -134,6 +171,7 @@ public static class Cose
         {
             (long)COSEAlgorithmID.ES256 => new() { ECDSA = DecodeEcdsa(m, false) },
             (long)COSEAlgorithmID.PS256 => new() { RSA = DecodeRsa(m, false) },
+            (long)COSEAlgorithmID.Ed25519 => new() { Ed25519 = DecodeEd25519Public(m) },
             var alg => throw new CryptographicException($"Unsupported COSE public key algorithm: {alg}"),
         };
     }
@@ -145,6 +183,7 @@ public static class Cose
         {
             (long)COSEAlgorithmID.ES256 => new() { ECDSA = DecodeEcdsa(m, true) },
             (long)COSEAlgorithmID.PS256 => new() { RSA = DecodeRsa(m, true) },
+            (long)COSEAlgorithmID.Ed25519 => new() { Ed25519Seed = DecodeEd25519Seed(m) },
             var alg => throw new CryptographicException($"Unsupported COSE private key algorithm: {alg}"),
         };
     }
