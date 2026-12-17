@@ -51,3 +51,7 @@ bash build-linux.sh    # Linux only: publish/VirtualPasskeyFIDO-x86_64.AppImage
 | `src/VirtualPasskeyFIDO.Core` | Authenticator logic, no NuGet dependencies |
 | `src/VirtualPasskeyFIDO.ImGuiApp` | Current Dear ImGui desktop app |
 | `src/VirtualPasskeyFIDO.App` | Older Avalonia UI, kept as a fallback |
+
+<p align="center">
+  <img src="docs/Images/Demo.webp" width="860">
+</p>
