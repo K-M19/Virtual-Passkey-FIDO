@@ -52,6 +52,8 @@ bash build-linux.sh    # Linux only: publish/VirtualPasskeyFIDO-x86_64.AppImage
 | `src/VirtualPasskeyFIDO.ImGuiApp` | Current Dear ImGui desktop app |
 | `src/VirtualPasskeyFIDO.App` | Older Avalonia UI, kept as a fallback |
 
+## Demo
+
 <p align="center">
   <img src="docs/Images/Demo.webp" width="860">
 </p>
