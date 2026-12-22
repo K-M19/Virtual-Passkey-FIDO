@@ -8,10 +8,8 @@ public sealed class LogRing(int maxLines) : TextWriter
     readonly List<string> _lines = new();
     string _partial = "";
     long _version;
-    TextWriter? _tee;
 
     public override Encoding Encoding => Encoding.UTF8;
-    public void SetTee(TextWriter? w) { lock (_mu) _tee = w; }
 
     public override void Write(char value) => Write(value.ToString());
 
@@ -20,7 +18,6 @@ public sealed class LogRing(int maxLines) : TextWriter
         if (string.IsNullOrEmpty(value)) return;
         lock (_mu)
         {
-            try { _tee?.Write(value); _tee?.Flush(); } catch { }
             var parts = (_partial + value).Split('\n');
             _partial = parts[^1];
             var stamp = DateTime.Now.ToString("HH:mm:ss ");

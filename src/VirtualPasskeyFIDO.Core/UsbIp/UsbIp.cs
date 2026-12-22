@@ -68,7 +68,6 @@ public sealed class UsbIpServer
 
     public UsbIpServer(IEnumerable<IUsbIpDevice> devices) => _devices = devices.ToList();
 
-    public bool Imported(string busId) { lock (_mu) return _imported.Contains(busId); }
     bool IsClosed { get { lock (_mu) return _closed; } }
 
     public async Task ListenAndServeAsync(IPEndPoint? address = null)

@@ -244,19 +244,6 @@ public sealed class KdbxDocument
         }
     }
 
-    public byte[]? GetCustomIcon(Guid id) => CustomIcons().Where(i => i.Id == id).Select(i => i.Png).FirstOrDefault();
-
-    public Guid AddCustomIcon(byte[] png, string? name = null)
-    {
-        foreach (var (id, existing) in CustomIcons()) if (existing.AsSpan().SequenceEqual(png)) return id;
-        var newId = Guid.NewGuid();
-        var icon = new XElement("Icon", new XElement("UUID", KdbxIds.ToXml(newId)), new XElement("Data", Convert.ToBase64String(png)));
-        if (!string.IsNullOrEmpty(name)) icon.Add(new XElement("Name", KdbxText.NormalizeXml10(name)));  
-        icon.Add(new XElement("LastModificationTime", KdbxTime.Now()));                                  
-        IconsElement.Add(icon);
-        return newId;
-    }
-
     public void PruneUnusedIcons()
     {
         var used = new HashSet<Guid>();

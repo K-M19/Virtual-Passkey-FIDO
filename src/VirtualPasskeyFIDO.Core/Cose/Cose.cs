@@ -164,18 +164,6 @@ public static class Cose
     static CborMap Header(byte[] bytes) =>
         (Cbor.Cbor.Decode(bytes) as CborMap) ?? throw new CryptographicException("Could not decode CBOR for COSE key");
 
-    public static SupportedCOSEPublicKey UnmarshalPublicKey(byte[] bytes)
-    {
-        var m = Header(bytes);
-        return m.Long(3) switch
-        {
-            (long)COSEAlgorithmID.ES256 => new() { ECDSA = DecodeEcdsa(m, false) },
-            (long)COSEAlgorithmID.PS256 => new() { RSA = DecodeRsa(m, false) },
-            (long)COSEAlgorithmID.Ed25519 => new() { Ed25519 = DecodeEd25519Public(m) },
-            var alg => throw new CryptographicException($"Unsupported COSE public key algorithm: {alg}"),
-        };
-    }
-
     public static SupportedCOSEPrivateKey UnmarshalPrivateKey(byte[] bytes)
     {
         var m = Header(bytes);

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Builds publish/VirtualPasskeyFIDO-x86_64.AppImage (needs the .NET 10 SDK and curl).
+# Builds publish/VirtualPasskeyFIDO_Linux_x86_64.AppImage (needs the .NET 10 SDK and curl).
 # The Linux build is self-contained: the .NET runtime is bundled, so the target machine needs no .NET install.
 set -euo pipefail
 cd "$(dirname "$0")"
-dotnet publish src/VirtualPasskeyFIDO.ImGuiApp/VirtualPasskeyFIDO.ImGuiApp.csproj -c Release -r linux-x64 --self-contained true -p:EnableCompressionInSingleFile=true -o publish/linux-x64
+dotnet publish src/VirtualPasskeyFIDO.App/VirtualPasskeyFIDO.App.csproj -c Release -r linux-x64 --self-contained true -p:EnableCompressionInSingleFile=true -o publish/linux-x64
 
 APPDIR=publish/AppDir
 rm -rf "$APPDIR"
@@ -31,5 +31,5 @@ if [ ! -x "$TOOL" ]; then
   curl -fL -o "$TOOL" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
   chmod +x "$TOOL"
 fi
-ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APPDIR" publish/VirtualPasskeyFIDO-x86_64.AppImage
-echo "Built publish/VirtualPasskeyFIDO-x86_64.AppImage"
+ARCH=x86_64 "$TOOL" --appimage-extract-and-run "$APPDIR" publish/VirtualPasskeyFIDO_Linux_x86_64.AppImage
+echo "Built publish/VirtualPasskeyFIDO_Linux_x86_64.AppImage"

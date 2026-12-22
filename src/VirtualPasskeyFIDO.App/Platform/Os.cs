@@ -1,6 +1,7 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
-namespace VirtualPasskeyFIDO.App.Platform;
+namespace VirtualPasskeyFIDO.UI.Platform;
 
 public static class Os
 {
@@ -53,6 +54,52 @@ public static class Os
                 $"[Desktop Entry]\nType=Application\nName=Virtual Passkey FIDO\nExec=\"{ExePath}\"\nX-GNOME-Autostart-enabled=true\nTerminal=false\n");
         }
         else if (File.Exists(AutostartFile)) File.Delete(AutostartFile);
+    }
+
+    [DllImport("user32.dll")]
+    static extern short GetKeyState(int virtualKey);
+
+    public static bool IsCapsLockOn()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) return (GetKeyState(0x14) & 1) != 0;
+            return Console.CapsLock;
+        }
+        catch { return false; }
+    }
+
+    [DllImport("user32.dll")]
+    static extern uint GetDpiForSystem();
+
+    public static float DisplayScale()
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) return Math.Clamp(GetDpiForSystem() / 96f, 1f, 4f);
+            if (float.TryParse(Environment.GetEnvironmentVariable("GDK_SCALE"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var f) && f >= 1) return Math.Min(f, 4f);
+        }
+        catch { }
+        return 1f;
+    }
+
+    public static string? FindUiFont()
+    {
+        var candidates = OperatingSystem.IsWindows()
+            ? new[]
+            {
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "segoeui.ttf"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "tahoma.ttf"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Fonts", "arial.ttf"),
+            }
+            : new[]
+            {
+                "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+                "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+            };
+        return candidates.FirstOrDefault(File.Exists);
     }
 
     public static string DriverName => OperatingSystem.IsWindows() ? "usbip-win2" : "usbip (linux-tools) + vhci-hcd";

@@ -34,5 +34,5 @@ bash build-linux.sh
 # 4. Copy the AppImage back to the Windows folder.
 mkdir -p "$SRC/publish"
 # "cat >" copies only the data: NTFS drives (/mnt/c, /mnt/g) refuse the chmod that "cp" tries to do.
-cat publish/VirtualPasskeyFIDO-x86_64.AppImage > "$SRC/publish/VirtualPasskeyFIDO-x86_64.AppImage"
-echo "Copied to $SRC/publish/VirtualPasskeyFIDO-x86_64.AppImage"
+cat publish/VirtualPasskeyFIDO_Linux_x86_64.AppImage > "$SRC/publish/VirtualPasskeyFIDO_Linux_x86_64.AppImage"
+echo "Copied to $SRC/publish/VirtualPasskeyFIDO_Linux_x86_64.AppImage"

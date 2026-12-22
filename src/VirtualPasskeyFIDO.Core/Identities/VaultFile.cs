@@ -252,20 +252,4 @@ public static class VaultFile
         }
     }
 
-    public static byte[] Encrypt(FIDODeviceConfig config, string password)
-    {
-        var loaded = FromConfig(config);
-        Sync(loaded.Doc, config, loaded.Credentials, []);
-        return Save(loaded.Doc, password);
-    }
-
-    public static FIDODeviceConfig Decrypt(byte[] data, string password)
-    {
-        var loaded = Load(data, password);
-        var vault = new IdentityVault();
-        foreach (var c in loaded.Credentials) vault.AddIdentity(c);
-        var device = loaded.Device ?? throw new InvalidDataException("the file has no Virtual Passkey FIDO device entry");
-        device.Sources = vault.Export();
-        return device;
-    }
 }

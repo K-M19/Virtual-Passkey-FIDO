@@ -157,8 +157,6 @@ public static class SavedState
         return CryptoUtil.Decrypt(key, blob.EncryptedData, blob.DataNonce);
     }
 
-    public static byte[] EncryptFIDOState(FIDODeviceConfig state, string password) => VaultFile.Encrypt(state, password);
-    public static FIDODeviceConfig DecryptFIDOState(byte[] data, string password) => VaultFile.Decrypt(data, password);
 }
 
 public static class Attestation

@@ -129,8 +129,7 @@ Password ─► Argon2id ─► XChaCha20-Poly1305 ─► [ KeePass KDBX 4.1 vau
 | Folder | Role |
 |---|---|
 | `src/VirtualPasskeyFIDO.Core` | Core: CBOR, COSE, CTAPHID, CTAP2, U2F, USB/IP, KDBX, cryptography, desktop service |
-| `src/VirtualPasskeyFIDO.ImGuiApp` | Main UI (Dear ImGui) |
-| `src/VirtualPasskeyFIDO.App` | Older Avalonia UI, kept as a fallback |
+| `src/VirtualPasskeyFIDO.App` | Main UI (Dear ImGui) |
 
 ## 8. Build and version
 
@@ -140,4 +139,4 @@ Password ─► Argon2id ─► XChaCha20-Poly1305 ─► [ KeePass KDBX 4.1 vau
 
 ## 9. Naming
 
-The project name is **VirtualPasskeyFIDO** everywhere: folders, files, namespaces, `.csproj` / `.slnx`, the AppImage (`VirtualPasskeyFIDO-x86_64.AppImage`) and the Linux desktop entry (`virtual-passkey-fido.desktop`). The Windows executable is `Virtual Passkey FIDO.exe`; inside the AppImage it is started as `vfido`. After renaming, do a clean build (delete `bin/` and `obj/`).
+The project name is **VirtualPasskeyFIDO** everywhere: folders, files, namespaces, `.csproj` / `.slnx`, the AppImage (`VirtualPasskeyFIDO_Linux_x86_64.AppImage`) and the Linux desktop entry (`virtual-passkey-fido.desktop`). The Windows executable is `VirtualPasskeyFIDO_Win_x86_64.exe`; inside the AppImage it is started as `vfido`. After renaming, do a clean build (delete `bin/` and `obj/`).

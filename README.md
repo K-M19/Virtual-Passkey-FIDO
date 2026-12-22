@@ -17,7 +17,7 @@ Full explanations are in [`docs/DOCS.md`](docs/DOCS.md).
 
    On Fedora: `sudo dnf install usbip polkit`.
 
-2. Download and run [VirtualPasskeyFIDO-x86_64.AppImage](https://github.com/K-M19/Virtual-Passkey-FIDO/releases/latest). It already contains .NET.
+2. Download and run [VirtualPasskeyFIDO_Linux_x86_64.AppImage](https://github.com/K-M19/Virtual-Passkey-FIDO/releases/latest). It already contains .NET.
 3. Create a new `.vpkf` vault, or open an existing one, and enter the password.
 4. Press **Attach**. When a website asks for a security key, approve the request in the pop-up.
 5. Test on the [YubiKey test page](https://demo.yubico.com/webauthn-technical/registration).
@@ -38,8 +38,8 @@ Full explanations are in [`docs/DOCS.md`](docs/DOCS.md).
 
 ## Build
 ```
-build.bat              # Windows: builds BOTH publish\win-x64\Virtual Passkey FIDO.exe and publish\VirtualPasskeyFIDO-x86_64.AppImage (Linux part runs through WSL)
-bash build-linux.sh    # Linux only: publish/VirtualPasskeyFIDO-x86_64.AppImage
+build.bat              # Windows: builds BOTH publish\win-x64\VirtualPasskeyFIDO_Win_x86_64.exe and publish\VirtualPasskeyFIDO_Linux_x86_64.AppImage (Linux part runs through WSL)
+bash build-linux.sh    # Linux only: publish/VirtualPasskeyFIDO_Linux_x86_64.AppImage
 ```
 
 `build.bat` builds the AppImage inside the WSL file system through `build-wsl.sh` (installing the .NET 10 SDK in WSL on first use) and copies it back to `publish\`.
@@ -49,8 +49,7 @@ bash build-linux.sh    # Linux only: publish/VirtualPasskeyFIDO-x86_64.AppImage
 | Path | Content |
 |---|---|
 | `src/VirtualPasskeyFIDO.Core` | Authenticator logic, no NuGet dependencies |
-| `src/VirtualPasskeyFIDO.ImGuiApp` | Current Dear ImGui desktop app |
-| `src/VirtualPasskeyFIDO.App` | Older Avalonia UI, kept as a fallback |
+| `src/VirtualPasskeyFIDO.App` | Current Dear ImGui desktop app |
 
 ## Demo
 

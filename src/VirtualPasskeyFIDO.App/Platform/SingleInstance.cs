@@ -1,7 +1,7 @@
 using System.Net.Sockets;
 using System.Text;
 
-namespace VirtualPasskeyFIDO.App.Platform;
+namespace VirtualPasskeyFIDO.UI.Platform;
 
 public sealed class SingleInstance : IDisposable
 {

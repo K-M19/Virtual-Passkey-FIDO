@@ -34,18 +34,10 @@ public static class Bytes
     public static byte[] BE16(ushort v) { var b = new byte[2]; BinaryPrimitives.WriteUInt16BigEndian(b, v); return b; }
     public static byte[] BE32(uint v) { var b = new byte[4]; BinaryPrimitives.WriteUInt32BigEndian(b, v); return b; }
     public static byte[] BE32(int v) { var b = new byte[4]; BinaryPrimitives.WriteInt32BigEndian(b, v); return b; }
-    public static byte[] BE64(ulong v) { var b = new byte[8]; BinaryPrimitives.WriteUInt64BigEndian(b, v); return b; }
     public static byte[] LE16(ushort v) { var b = new byte[2]; BinaryPrimitives.WriteUInt16LittleEndian(b, v); return b; }
     public static byte[] LE32(uint v) { var b = new byte[4]; BinaryPrimitives.WriteUInt32LittleEndian(b, v); return b; }
 
     public static byte[] Utf16Encode(string message) => Encoding.Unicode.GetBytes(message);
-
-    public static string CStringToString(byte[] data)
-    {
-        var i = Array.IndexOf(data, (byte)0);
-        if (i < 0) throw new InvalidDataException("No null termination in CString");
-        return Encoding.UTF8.GetString(data, 0, i);
-    }
 
     public static bool Equal(byte[]? a, byte[]? b)
     {
@@ -76,10 +68,7 @@ public sealed class ByteReader(byte[] data, int offset = 0)
     public byte U8() { Need(1); return data[_pos++]; }
     public ushort U16BE() { Need(2); var v = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(_pos)); _pos += 2; return v; }
     public uint U32BE() { Need(4); var v = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(_pos)); _pos += 4; return v; }
-    public int I32BE() { Need(4); var v = BinaryPrimitives.ReadInt32BigEndian(data.AsSpan(_pos)); _pos += 4; return v; }
     public ushort U16LE() { Need(2); var v = BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(_pos)); _pos += 2; return v; }
-    public uint U32LE() { Need(4); var v = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(_pos)); _pos += 4; return v; }
-    public ulong U64LE() { Need(8); var v = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(_pos)); _pos += 8; return v; }
     public byte[] Take(int n) { Need(n); var r = Bytes.Slice(data, _pos, n); _pos += n; return r; }
     public byte[] Rest() { var r = Bytes.Slice(data, _pos, Remaining); _pos = data.Length; return r; }
 }

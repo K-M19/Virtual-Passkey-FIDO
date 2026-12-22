@@ -6,9 +6,7 @@ namespace VirtualPasskeyFIDO.Crypto;
 public static class CryptoUtil
 {
     public static byte[] RandomBytes(int length) => RandomNumberGenerator.GetBytes(length);
-    public static byte[] GenerateSymmetricKey() => RandomBytes(32);
     public static ECDsa GenerateECDSAKey() => ECDsa.Create(ECCurve.NamedCurves.nistP256);
-    public static byte[] HashSHA256(byte[] data) => SHA256.HashData(data);
 
     public static byte[] EncodePublicKey(ECDsa key)
     {
@@ -103,8 +101,6 @@ public sealed class ECDHKey : IDisposable
         X = CryptoUtil.Pad32(p.Q.X!);
         Y = CryptoUtil.Pad32(p.Q.Y!);
     }
-
-    public byte[] PublicKeyBytes() => Util.Bytes.Concat([0x04], X, Y);
 
     public byte[]? SharedSecret(byte[]? remoteX, byte[]? remoteY)
     {

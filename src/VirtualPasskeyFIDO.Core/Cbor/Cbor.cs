@@ -124,14 +124,6 @@ public static class Cbor
         return value;
     }
 
-    public static object? DecodeFirst(byte[] data, out int consumed)
-    {
-        var pos = 0;
-        var value = Read(data, ref pos, 0);
-        consumed = pos;
-        return value;
-    }
-
     public static CborMap DecodeMap(byte[] data) =>
         Decode(data) as CborMap ?? throw new CborException("CBOR item is not a map");
 

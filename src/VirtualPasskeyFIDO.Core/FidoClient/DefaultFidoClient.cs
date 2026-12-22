@@ -243,7 +243,6 @@ public sealed class DefaultFidoClient : ICtapClient, IU2fClient
     public bool FingerprintEnabled() { lock (_mu) return _fingerprintEnabled; }
     public bool FingerprintAvailable() => _userVerifier.SupportsUserVerification();
     public void EnableFingerprint() { lock (_mu) { _fingerprintEnabled = true; SaveDataLocked(); } }
-    public void DisableFingerprint() { lock (_mu) { _fingerprintEnabled = false; SaveDataLocked(); } }
     public bool SupportsUserVerification() => FingerprintEnabled() && FingerprintAvailable();
     public bool VerifyUser(ClientAction action, ClientActionRequestParams p) => FingerprintAvailable() && _userVerifier.VerifyUser(action, p);
 

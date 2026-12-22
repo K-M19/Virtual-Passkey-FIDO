@@ -271,6 +271,5 @@ public sealed class ApprovalBroker : IClientRequestApprover
     }
 
     public ApprovalRequest? Current { get { lock (_mu) return _current; } }
-    public bool ApproveCurrent() { var r = Current; if (r == null || r.IsCredentialSelection) return false; r.Approve(); return true; }
     public bool DenyCurrent() { var r = Current; if (r == null) return false; r.Deny(); return true; }
 }

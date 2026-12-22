@@ -21,7 +21,6 @@ internal enum CtapStatus : byte
 public sealed class CtapServer(ICtapClient client) : ICtapHidClient, ICtapContextHandler, IPresenceReporter
 {
     static readonly Logger Logger = new("[CTAP] ", LogLevel.Debug);
-    static readonly Logger UnsafeLogger = new("[CTAP] ", LogLevel.Unsafe);
 
     static readonly byte[] Aaguid = [117, 108, 90, 245, 236, 166, 1, 163, 47, 198, 211, 12, 226, 242, 1, 197];
     const byte CmdMakeCredential = 0x01, CmdGetAssertion = 0x02, CmdGetInfo = 0x04, CmdClientPIN = 0x06, CmdReset = 0x07,
